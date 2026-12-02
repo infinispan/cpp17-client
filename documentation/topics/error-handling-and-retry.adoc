@@ -1,31 +1,81 @@
 == Error Handling and Retry
 
-NOTE: This chapter is a stub. The full design lives in
-`docs/ERROR_HANDLING_DESIGN.md`; a runnable example is
-`examples/quickstart/retry.cpp`.
+Server errors and transport failures surface as `HotRodClientException`, thrown
+from `future.get()`. It derives from `std::runtime_error`, so existing
+`catch (const std::runtime_error&)` handlers still work.
 
-Server errors and transport failures surface as `HotRodClientException` (still
-catchable as `std::runtime_error`). It carries pure data: a `FailurePhase`
-(`BeforeSend` / `AfterSend` / `ServerError`), the server status, the nodes tried,
-and an `ownersExhausted` flag. Two free helpers classify a failure:
+=== The exception carries pure data
+
+`HotRodClientException` holds the raw facts about a failure and nothing that
+captures client internals, so it is safe to copy, log, and store:
+
+[cols="1,3",options="header"]
+|===
+| Field | Meaning
+| `phase`
+| `FailurePhase::BeforeSend` (request never left the client — safe to retry),
+  `AfterSend` (request was sent but no usable response came back — the outcome is
+  ambiguous), or `ServerError` (the server replied with an `ERROR` status).
+
+| `serverStatus`
+| The Hot Rod status or `ERROR` code, when the server sent one.
+
+| `triedNodes`
+| Every node the operation attempted, accumulated across retries.
+
+| `ownersExhausted`
+| For a keyed operation, `true` when every owner of the key has been tried.
+|===
+
+=== Classifying a failure
+
+Two free helpers derive a verdict from the exception, rather than baking one in:
 
 * `isTransient(e)` -- is a retry potentially useful?
 * `outcomeUncertain(e)` -- might the operation have taken effect despite the error?
 
-Retry is **user-decided**, not automatic. On a caught exception, feed it back as
-the exclusion set for the next attempt via the bound-view API:
+=== Retry is user-decided
+
+The client does not retry automatically. On a caught exception, decide whether to
+retry and feed the exception back as the exclusion set for the next attempt with
+the bound-view API `excluding(e)`, which avoids the nodes the failed attempt
+already tried:
 
 [source,cpp]
 ----
+#include "hotrod/RemoteCache.h"
+#include "hotrod/HotRodClientException.h"
+
+using namespace hotrod;
+
 try {
     cache.put(key, value).get();
 } catch (const HotRodClientException& e) {
     if (isTransient(e)) {
         cache.excluding(e).put(key, value).get();  // retry, avoiding tried nodes
     } else {
-        throw;
+        throw;                                     // futile — give up
     }
 }
 ----
 
 The same `excluding(e)` pattern works for keyless operations such as `ping()`.
+
+=== Non-idempotent operations
+
+For an operation that is not safe to repeat blindly, check `outcomeUncertain(e)`
+before retrying. When the outcome is ambiguous (`AfterSend`), the first attempt may
+already have applied, so a plain retry could double-apply. Confirm the current
+state (for example with `getWithMetadata`) before deciding, or use a version-based
+operation so the retry is conditional.
+
+=== proxyToNonOwner does not replace the catch block
+
+`setProxyToNonOwner(true)` (the default) only widens *connection selection* so a
+key whose owners are unreachable can still be served through another node. It does
+not make retry automatic: a failure after the request is sent (a dropped
+connection, a server `ERROR`, a command timeout) still comes back to you as a
+`HotRodClientException`. You must still catch it and decide whether to retry.
+
+TIP: A complete, runnable example — keyed, keyless, and non-idempotent retry
+loops — is `examples/quickstart/retry.cpp`.

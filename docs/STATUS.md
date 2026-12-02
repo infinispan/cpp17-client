@@ -39,14 +39,10 @@ _The 1–3 concrete things to do next. Keep this short and current._
    concurrent throughput; never measured.
 3. **Small cleanup:** read header "other params" when `paramCount > 0`
    (two `TODO`s in `src/operations/RemoteCache.cpp`).
-4. **Docs alignment (issue #26).** Infra + Go conventions shipped (local render +
-   GitHub Pages; `:brandname:`, docinfo jsTree TOC, `AI-CODE.md`, chapters in Go
-   order — see below). Remaining: flesh out the stub topics (getting-started,
-   connecting, client-intelligence, cache-operations, error-handling) to
-   `security.adoc`'s depth, and restructure `README.md` to the Go section set
-   (shipped-features only).
 
 _Recently shipped (detail in "Working and shipped" + [`DECISIONS.md`](DECISIONS.md)):
+Docs aligned with the Go/Java clients (#26) — Go single-book layout, local render
++ GitHub Pages, all topic chapters fleshed out, README restructured (2026-12-02);
 Docker integration coverage for mutual TLS + SASL PLAIN + SASL EXTERNAL
 (2026-11-13), non-SCRAM SASL (PLAIN/EXTERNAL/OAUTHBEARER) (#10, 2026-11-12), mutual TLS (PEM
 client cert/key) + PEM-honest TLS URI keys (`ca_file`,
