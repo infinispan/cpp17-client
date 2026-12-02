@@ -1,12 +1,46 @@
 == Getting Started
 
-NOTE: This chapter is a stub. For a complete, runnable example today see
-`examples/quickstart/` and `README.md` in the repository root.
+The Hot Rod C++17 client is a static library (`hotrod-client`) that connects your
+application to a {brandname} server over the Hot Rod binary protocol.
 
-The Hot Rod C++17 client is a static library (`hotrod-client`) built with CMake.
-It requires a C++17 compiler, CMake 3.15+, and OpenSSL 1.1.1+ or 3.x.
+=== Prerequisites
 
-A minimal program:
+* A C++17 compiler (GCC, Clang, or MSVC).
+* CMake 3.15 or later.
+* OpenSSL 1.1.1 or 3.x (used for SASL authentication and TLS).
+* A running {brandname} server. The `examples/quickstart/` directory includes a
+  `start-server.sh` helper that runs one in a container.
+
+=== Building the library
+
+Build the static library with CMake:
+
+[source,shell]
+----
+cmake -S . -B build
+cmake --build build
+----
+
+This produces `build/libhotrod-client.a`. The public headers live under
+`include/hotrod/`.
+
+=== Linking against the library
+
+Point your build at the `include/` directory and link the static library. A
+minimal CMake consumer looks like this:
+
+[source,cmake]
+----
+add_executable(myapp main.cpp)
+target_include_directories(myapp PRIVATE /path/to/cpp17-client/include)
+target_link_libraries(myapp /path/to/cpp17-client/build/libhotrod-client.a pthread)
+----
+
+See `examples/quickstart/CMakeLists.txt` for a complete, working consumer.
+
+=== Quick start
+
+A minimal program stores a value, reads it back, and disconnects:
 
 [source,cpp]
 ----
@@ -18,14 +52,42 @@ int main() {
     RemoteCache cache("localhost", 11222, "my-cache");
     cache.connect();
 
-    cache.put(ByteArray{'k'}, ByteArray{'v'}).get();
-    auto value = cache.get(ByteArray{'k'}).get();  // std::optional<ByteArray>
+    ByteArray key{'k'};
+    ByteArray value{'v'};
+
+    cache.put(key, value).get();              // store
+    auto result = cache.get(key).get();       // std::optional<ByteArray>
+    if (result) {
+        // use *result
+    }
 
     cache.disconnect();
     return 0;
 }
 ----
 
-Keys and values are `ByteArray` (a `std::vector<uint8_t>`); the caller marshals
-its own types. Every operation returns a `std::future`; call `.get()` to block
-for the result.
+=== Keys, values, and the async model
+
+Keys and values are `ByteArray` (an alias for `std::vector<uint8_t>`). The client
+does not marshal application types for you: convert your keys and values to bytes
+before calling an operation, and convert them back when you read them. For
+example, to use `std::string` keys and values:
+
+[source,cpp]
+----
+std::string k = "greeting";
+std::string v = "Hello, Infinispan!";
+
+ByteArray key(k.begin(), k.end());
+ByteArray value(v.begin(), v.end());
+cache.put(key, value).get();
+
+if (auto bytes = cache.get(key).get()) {
+    std::string back(bytes->begin(), bytes->end());
+}
+----
+
+Every operation is asynchronous and returns a `std::future`. Call `.get()` to
+block until the result arrives, or hold the future and do other work first. A
+failed operation throws when you call `.get()` (see
+xref:_error_handling_and_retry[Error Handling and Retry]).

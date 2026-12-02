@@ -1,25 +1,92 @@
 == Cache Operations
 
-NOTE: This chapter is a stub. See `include/hotrod/RemoteCache.h` for the full,
-current operation set.
-
 Keys and values are `ByteArray`. Every operation is asynchronous and returns a
-`std::future`.
+`std::future`; call `.get()` to wait for the result. A failed operation throws a
+`HotRodClientException` from `.get()` (see
+xref:_error_handling_and_retry[Error Handling and Retry]).
 
 === Basic operations
 
 [source,cpp]
 ----
-cache.put(key, value).get();                 // store
+cache.put(key, value).get();                 // store (returns previous entry if requested)
 auto v = cache.get(key).get();               // std::optional<ByteArray>
-bool removed = cache.remove(key).get();      // delete
-cache.ping().get();                          // connectivity check
+auto prev = cache.remove(key).get();         // std::optional<EntryWithMetadata>
+bool present = cache.containsKey(key).get();  // bool
+cache.ping().get();                          // connectivity check (keyless)
 ----
+
+`get` returns `std::nullopt` when the key is absent:
+
+[source,cpp]
+----
+if (auto value = cache.get(key).get()) {
+    // key found; use *value
+} else {
+    // key absent
+}
+----
+
+=== Expiration
+
+`put`, `putIfAbsent`, `replace`, and `replaceWithVersion` accept a `lifespan` and
+a `maxIdle`, both in seconds. A value of `0` means immortal (no lifespan) or no
+maximum idle time:
+
+[source,cpp]
+----
+// Store with a 60-second lifespan and a 10-second max-idle.
+cache.put(key, value, 60, 10).get();
+----
+
+=== Returning the previous value
+
+The write operations take a `previousValue` flag. When it is `true`, the returned
+future carries the entry that was present before the write, as an
+`EntryWithMetadata` (value plus version and expiration metadata):
+
+[source,cpp]
+----
+if (auto previous = cache.put(key, value, 0, 0, /*previousValue=*/true).get()) {
+    ByteArray& oldValue = previous->value;
+    int64_t    version  = previous->metadata.version;
+}
+----
+
+`putIfAbsent` returns the existing entry that prevented the store (when the key was
+already present), and `replace` returns the replaced entry (when the key existed).
+Both return `std::nullopt` otherwise.
 
 === Metadata and version-based (CAS) operations
 
-The client also implements `getWithMetadata`, `putIfAbsent`, `replace`,
-`containsKey`, `removeWithVersion`, and `replaceWithVersion` (Step 10). The
-version returned by `getWithMetadata` is the input to the conditional
-version-based writes. See STATUS.md and the header for exact signatures and
-return types.
+`getWithMetadata` returns the value together with the entry version and expiration
+metadata. The version is the input to the conditional, version-based writes, which
+implement optimistic locking (compare-and-swap):
+
+[source,cpp]
+----
+if (auto entry = cache.getWithMetadata(key).get()) {
+    int64_t version = entry->metadata.version;
+
+    // Replace only if nobody else changed the entry in the meantime.
+    bool replaced = cache.replaceWithVersion(key, newValue, version).get();
+
+    // Or remove only if unchanged.
+    bool removed = cache.removeWithVersion(key, version).get();
+}
+----
+
+`replaceWithVersion` and `removeWithVersion` return `true` when the operation took
+effect, and `false` when the version did not match (the entry was modified) or the
+key did not exist.
+
+.Operation summary
+[cols="1,2",options="header"]
+|===
+| Operation | Returns
+| `get` | `std::optional<ByteArray>`
+| `put`, `putIfAbsent`, `replace`, `remove` | `std::optional<EntryWithMetadata>`
+| `getWithMetadata` | `std::optional<EntryWithMetadata>`
+| `containsKey`, `removeWithVersion`, `replaceWithVersion` | `bool`
+| `ping` | `void`
+|===

@@ -1,13 +1,20 @@
 == Connecting to {brandname}
 
-NOTE: This chapter is a stub. See `include/hotrod/RemoteCache.h` for the full API
-and `examples/quickstart/` for working code.
+You create a `RemoteCache`, configure it with setters, then call `connect()`.
+All settings must be applied **before** `connect()`; once connected, the client
+discovers the rest of the cluster from the server's topology updates and pools one
+connection per member.
 
-You create a `RemoteCache` for a seed server and a cache name, tune it with
-setters, then `connect()`:
+=== Creating a client for a seed server
+
+Construct a `RemoteCache` with a host, a port, and a cache name:
 
 [source,cpp]
 ----
+#include "hotrod/RemoteCache.h"
+
+using namespace hotrod;
+
 RemoteCache cache("localhost", 11222, "my-cache");
 cache.setClientIntelligence(ClientIntelligence::HASH_DISTRIBUTION_AWARE);
 cache.setAuthentication("username", "password");   // optional; see Security
@@ -16,7 +23,86 @@ cache.connect();
 cache.disconnect();
 ----
 
-All settings (client intelligence, protocol version, authentication) must be
-configured **before** `connect()`. Once connected, the client discovers the rest
-of the cluster from the server's topology updates and pools a connection per
-member.
+The port defaults to `11222` (the {brandname} Hot Rod port). The cache name is
+optional in the constructor and can be set later with `setCacheName(...)`.
+
+=== Creating a client from a Hot Rod URI
+
+`RemoteCache::fromUri` builds a configured (but not yet connected) client from a
+connection string, mirroring the Java client's `HotRodURI`. The grammar is:
+
+----
+hotrod[s]://[user:password@]host1[:port1][,host2[:port2]...][?key=value&...]
+----
+
+[source,cpp]
+----
+auto cache = RemoteCache::fromUri(
+    "hotrod://user:password@localhost:11222?client_intelligence=hash_distribution_aware",
+    "my-cache");
+cache->connect();
+----
+
+Because `RemoteCache` owns a mutex and is non-movable, `fromUri` returns a
+`std::unique_ptr<RemoteCache>`. The cache name is passed as the second argument;
+the URI path is not used for it.
+
+The `hotrods://` scheme enables TLS, and credentials in the userinfo enable SASL
+authentication. See xref:_security[Security] for the TLS and SASL query
+parameters.
+
+.Supported URI query parameters
+[cols="1,2",options="header"]
+|===
+| Key | Meaning
+| `client_intelligence` | `basic`, `topology_aware`, or `hash_distribution_aware`
+| `protocol_version` | `4.0` or `4.1`
+| `sasl_mechanism` | SASL mechanism name (for example `SCRAM-SHA-256`, `PLAIN`)
+| `token` | bearer token for the `OAUTHBEARER` mechanism
+| `ca_file`, `sni_host_name`, `ssl_hostname_validation` | TLS server trust (see Security)
+| `client_cert_file`, `client_key_file`, `client_key_password` | mutual-TLS client identity (see Security)
+|===
+
+An unknown parameter, a bad value, or a Java keystore key is rejected with a
+`HotRodClientException`. Connection timeouts, `protocol_version=AUTO`, and GSSAPI
+are not supported yet.
+
+=== Client options
+
+Configure these on the `RemoteCache` before `connect()`:
+
+[cols="1,2",options="header"]
+|===
+| Setter | Purpose
+| `setClientIntelligence(...)` | cluster-awareness level (see xref:_client_intelligence[Client Intelligence])
+| `setProtocolVersion(...)` | `Protocol::VERSION_40` or `Protocol::VERSION_41` (default `4.1`)
+| `setAuthentication(...)` | SASL credentials or mechanism (see xref:_security[Security])
+| `setTls(...)` | TLS transport encryption (see xref:_security[Security])
+| `setProxyToNonOwner(bool)` | owner-to-non-owner routing fallback (default `true`)
+|===
+
+=== Multiple servers and failover
+
+A URI may list several comma-separated hosts, and all of them become seed
+servers:
+
+[source,cpp]
+----
+auto cache = RemoteCache::fromUri("hotrod://node1:11222,node2:11222,node3:11222",
+                                  "my-cache");
+cache->connect();
+----
+
+At startup, `connect()` tries each seed in order; if none is reachable it throws a
+single `HotRodClientException` listing every seed. At runtime, when the learned
+topology is empty or every known server is unreachable, operations fall back to
+the seed list. The configured seeds are never discarded — they are the permanent
+fallback.
+
+=== Connection lifecycle
+
+`connect()` opens the seed connection (running the SASL and TLS handshakes if
+configured) and starts the background read loop. `isConnected()` reports the
+current state, and `disconnect()` closes every pooled connection. An operation
+issued before `connect()` or after `disconnect()` fails rather than silently
+reconnecting.

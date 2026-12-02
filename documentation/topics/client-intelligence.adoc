@@ -1,18 +1,60 @@
 == Client Intelligence
 
-NOTE: This chapter is a stub. See `include/hotrod/Types.h` (`ClientIntelligence`)
-and `include/hotrod/RemoteCache.h`.
+Client intelligence controls how much cluster awareness the client uses when it
+routes operations and reacts to topology changes.
 
-Client intelligence controls how much cluster awareness the client uses:
+=== Intelligence levels
 
-* `BASIC` -- talk only to the seed server; no topology or routing.
-* `TOPOLOGY_AWARE` -- learn the cluster membership and fail over across it.
-* `HASH_DISTRIBUTION_AWARE` -- additionally route each key straight to its primary
-  owner via consistent hashing (MurmurHash3 x64_32).
+[cols="1,3",options="header"]
+|===
+| Level | Behavior
+| `BASIC`
+| Talk only to the seed server. No topology updates and no routing.
+
+| `TOPOLOGY_AWARE`
+| Learn the cluster membership from the server and fail over across all members.
+
+| `HASH_DISTRIBUTION_AWARE`
+| In addition to topology awareness, route each key straight to its primary owner
+  using consistent hashing (MurmurHash3 x64_32), avoiding an extra server hop.
+|===
+
+Set the level before `connect()`:
 
 [source,cpp]
 ----
 cache.setClientIntelligence(ClientIntelligence::HASH_DISTRIBUTION_AWARE);
 ----
 
-Set it before `connect()`.
+From a URI, use the `client_intelligence` parameter with the value `basic`,
+`topology_aware`, or `hash_distribution_aware`.
+
+TIP: `HASH_DISTRIBUTION_AWARE` gives the lowest latency for keyed operations
+because it sends each request directly to the node that owns the key. It is the
+recommended level against a clustered {brandname} server.
+
+=== Hash-aware routing
+
+Under `HASH_DISTRIBUTION_AWARE`, the client computes the segment for a key and
+sends the request to that segment's primary owner. If none of a key's owners can
+be reached, the `proxyToNonOwner` setting (default `true`) decides what happens:
+the request either falls through to another server that proxies it to the owner,
+or selection stops and a transient `HotRodClientException` with
+`ownersExhausted = true` is raised so the caller can decide. See
+xref:_error_handling_and_retry[Error Handling and Retry].
+
+=== Inspecting the topology
+
+After `connect()`, the client tracks the cluster topology. Read the current
+topology identifier safely at any time with `getTopologyId()`:
+
+[source,cpp]
+----
+VInt topologyId = cache.getTopologyId();
+----
+
+`getTopologyId()` takes the internal lock and returns a point-in-time value. The
+`getTopology()` and `getConsistentHash()` accessors expose richer internal state
+for testing and debugging, but they return references to state the background
+read loop mutates, so do not read them concurrently with live operations or
+topology churn.
