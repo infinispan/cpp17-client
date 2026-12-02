@@ -1,7 +1,17 @@
 # Build directories
 build/
+build-*/
+build.saved/
 cmake-build-*/
 out/
+
+# Rendered documentation (see scripts/build-docs.sh)
+documentation/_build/
+
+# Tooling output / local logs
+graphify-out/
+*.log
+ctest.log.txt
 
 # IDE files
 .vscode/

@@ -365,6 +365,22 @@ first for each step (see workflow above).
 - Local: `/home/rigazilla/git/infinispan/client/hotrod-client/`
 - Public: https://github.com/infinispan/infinispan/tree/main/client/hotrod-client
 
+## Documentation
+
+The user guide lives in [`documentation/`](documentation/) (AsciiDoc). Render it
+to self-contained HTML with:
+
+```bash
+./scripts/build-docs.sh            # → documentation/_build/index.html
+./scripts/build-docs.sh --serve    # render + serve at http://localhost:8000
+./scripts/build-docs.sh --watch    # rebuild on save (needs entr)
+# or, via CMake:
+cmake --build build --target docs
+```
+
+On push to `main` the guide is published to GitHub Pages by
+[`.github/workflows/docs.yml`](.github/workflows/docs.yml).
+
 ## References
 
 - **Infinispan Project**: https://infinispan.org/
