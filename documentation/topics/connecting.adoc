@@ -1,4 +1,4 @@
-== Connecting
+== Connecting to {brandname}
 
 NOTE: This chapter is a stub. See `include/hotrod/RemoteCache.h` for the full API
 and `examples/quickstart/` for working code.
