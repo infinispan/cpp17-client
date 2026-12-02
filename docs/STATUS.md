@@ -4,7 +4,7 @@
 > If any other doc disagrees with this file, this file wins. Point-in-time
 > snapshots live in [`archive/`](archive/) and are historical only.
 >
-> **Last updated:** 2026-11-13
+> **Last updated:** 2026-12-02
 
 ---
 
@@ -39,6 +39,10 @@ _The 1–3 concrete things to do next. Keep this short and current._
    concurrent throughput; never measured.
 3. **Small cleanup:** read header "other params" when `paramCount > 0`
    (two `TODO`s in `src/operations/RemoteCache.cpp`).
+4. **Docs alignment (issue #26).** Infra shipped (local render + GitHub Pages —
+   see below); remaining: adopt the Go single-book conventions (`:brandname:`,
+   docinfo TOC, `AI-CODE.md`), reorder chapters to Go order, and flesh out the
+   stub topics + restructure `README.md` (shipped-features only).
 
 _Recently shipped (detail in "Working and shipped" + [`DECISIONS.md`](DECISIONS.md)):
 Docker integration coverage for mutual TLS + SASL PLAIN + SASL EXTERNAL
@@ -242,6 +246,7 @@ full list (Steps 10–12, benchmarks, TLS, code TODOs).
 | Hot Rod URI parser | `include/hotrod/HotRodURI.h` (pure); factory `RemoteCache::fromUri` |
 | Authentication (SASL/SCRAM) | `include/hotrod/Authentication.h`, `AuthCodec.h`, `SaslAuthenticator.h`; `src/auth/SaslAuthenticator.cpp`, `SCRAM.cpp` |
 | User guide (AsciiDoc) | `documentation/index.adoc` + `documentation/topics/` |
+| Render the user guide | `scripts/build-docs.sh` (also `cmake --build <dir> --target docs`); `--serve`/`--watch` for a local loop. Published to GitHub Pages by `.github/workflows/docs.yml` |
 | Retry API (bound view) | `include/hotrod/RetryView.h`, `RetryContext.h`; routing helpers in `ServerSelection.h` |
 | Async transport core | `src/transport/MultiplexedConnection.cpp` |
 | Operations (CRUD, metadata/CAS, ping) | `src/operations/RemoteCache.cpp` |

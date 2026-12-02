@@ -533,6 +533,26 @@ else()
     message(WARNING "Google Test not found - tests disabled")
 endif()
 
+# Documentation
+# `cmake --build <dir> --target docs` renders the AsciiDoc user guide to
+# documentation/_build/index.html. It just wraps scripts/build-docs.sh (the
+# single source of truth, shared with CI), so it is a no-configure convenience,
+# not part of the default build. Needs asciidoctor on PATH.
+find_program(ASCIIDOCTOR_EXECUTABLE asciidoctor)
+if(ASCIIDOCTOR_EXECUTABLE)
+    add_custom_target(docs
+        COMMAND ${CMAKE_COMMAND} -E env bash
+                ${CMAKE_SOURCE_DIR}/scripts/build-docs.sh
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        COMMENT "Rendering user guide to documentation/_build/index.html"
+        VERBATIM
+        USES_TERMINAL
+    )
+    message(STATUS "asciidoctor found - 'docs' target enabled")
+else()
+    message(STATUS "asciidoctor not found - 'docs' target disabled (gem install asciidoctor)")
+endif()
+
 # Installation
 install(TARGETS hotrod-client
     EXPORT hotrod-client-targets

@@ -1423,3 +1423,44 @@ identity (`client.pem`/`client.key`) and the server truststore bundle
 
 **Deferred:** OAUTHBEARER integration (needs a token issuer/realm — Keycloak or a
 static-JWT public key + pre-minted token); it remains unit-only. See STATUS backlog.
+
+## 2026-12-02 — Docs: mirror the Go single-book layout + publish to GitHub Pages (issue #26)
+
+**Decision:** Align the user guide and README with the sibling Hot Rod clients by
+mirroring the **Go** client's documentation model, and publish the rendered guide
+to **GitHub Pages**. Document **shipped features only** (per AGENTS.md: STATUS.md
+is authoritative; no stubs for unshipped features). This commit lands the
+*infrastructure* only (phase 1 of 3):
+- `scripts/build-docs.sh` — the single source of truth for rendering: runs
+  `asciidoctor` to `documentation/_build/index.html`, copies `css/`/`js/` when
+  present, and offers `--serve` (python http.server) / `--watch` (entr) for a
+  local edit loop. Works from a fresh clone with no CMake configure.
+- CMake `docs` target wrapping the script (`cmake --build <dir> --target docs`),
+  gated on `find_program(asciidoctor)` so it is a no-op when asciidoctor is absent.
+- `.github/workflows/docs.yml` — renders on every push/PR touching the docs
+  (catches breakage early) and deploys to Pages only on push to `main`, via
+  `actions/upload-pages-artifact` + `actions/deploy-pages`.
+
+**Why Go, not Java:** the C++ docs are *already* the Go single-book layout
+(`index.adoc` + flat `topics/`, same filenames for the six shared topics), so
+convergence is polish + content, not a restructure. The Java guide uses a heavier
+three-tier `titles/`→`stories/`→`proc_/con_/ref_ topics/` structure built for
+monorepo reuse — a poor fit for a standalone repo.
+
+**Why Pages (vs Go's approach):** the Go client only attaches a `docs.zip` to
+releases and relies on infinispan.org for a browsable page — there is no live
+GitHub-hosted HTML. Pages gives a always-current browsable URL
+(`https://<owner>.github.io/cpp17-client/`), strictly better for a standalone
+repo. Enable Pages on the `rigazilla` fork for an immediate preview; the same
+workflow serves upstream once a maintainer enables Pages there.
+
+**Alternatives considered:** release-zip only (Go parity, but no live page —
+rejected); Doxygen API reference alongside the guide (deferred to a follow-up to
+keep this focused); Java three-tier layout (rejected, see above).
+
+**Shared build command (CI == local):** both the `docs` target and the workflow
+call `scripts/build-docs.sh`, so "renders locally" means "renders on Pages".
+
+**Remaining (phases 2–3, tracked in #26):** adopt the Go conventions
+(`:brandname:`, docinfo jsTree TOC, `AI-CODE.md`, `[source,cpp]`), reorder
+chapters to Go order, flesh out the stub topics, and restructure `README.md`.
