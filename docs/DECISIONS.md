@@ -1464,3 +1464,35 @@ call `scripts/build-docs.sh`, so "renders locally" means "renders on Pages".
 **Remaining (phases 2–3, tracked in #26):** adopt the Go conventions
 (`:brandname:`, docinfo jsTree TOC, `AI-CODE.md`, `[source,cpp]`), reorder
 chapters to Go order, flesh out the stub topics, and restructure `README.md`.
+
+## 2026-12-03 — Opt-in code-coverage CMake targets (full + patch/diff)
+
+**Decision:** added `-DENABLE_COVERAGE=ON` plus three custom targets — `coverage`
+(whole-project gcovr report: terminal summary + HTML + Cobertura XML), `coverage-diff`
+(patch coverage of only the lines changed vs a base branch, via `diff-cover`), and
+`coverage-reset` (wipe stale `.gcda`). Off by default; normal and CI builds are
+untouched. Tools (`gcovr`, `diff-cover`) are discovered with `find_program`, so a
+target simply isn't created when its tool is absent.
+
+**Why:** there is no coverage gate in the repo and none is being added — these are
+local/dev reporting aids. The patch-coverage target in particular answers "how well
+tested are the lines this PR changes" (`diff-cover coverage.xml --compare-branch`),
+which is more useful for review than a drifting whole-repo percentage.
+
+**Gotchas found while wiring it:**
+- `ENABLE_COVERAGE` forces `CMAKE_BUILD_TYPE=Debug`. Coverage needs `-O0` for
+  accurate line mapping, but under a non-Debug type the warnings block defines
+  `_FORTIFY_SOURCE=2`, which errors at `-O0` ("requires optimization") under
+  `-Werror`. Appending `-U_FORTIFY_SOURCE` does NOT help — CMake de-duplicates the
+  repeated flag. Forcing Debug skips the fortify define (it is gated on non-Debug)
+  and yields `-O0 -g` for free.
+- `gcovr` must run from the **source root** with relative `--filter`s; running it
+  from the build dir with an absolute `--root` matches no files (reports 0/0). Both
+  targets use `WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}` and pass the build dir as the
+  `.gcda` search path.
+
+**Config knobs:** `COVERAGE_DIFF_BASE` (default `origin/main`) and
+`COVERAGE_DIFF_THRESHOLD` (default `0` = report only; set a percent to fail below it).
+
+**Alternatives:** a CI coverage gate (Codecov/Coveralls) — not done; this is
+local-only for now, and can be layered on later using the same Cobertura XML.
