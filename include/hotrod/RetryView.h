@@ -7,6 +7,8 @@
 #include <optional>
 #include <cstdint>
 #include <utility>
+#include <map>
+#include <set>
 
 namespace hotrod {
 
@@ -81,6 +83,15 @@ public:
     std::future<bool> replaceWithVersion(const ByteArray& key, const ByteArray& value,
                                          int64_t version, uint64_t lifespan = 0, uint64_t maxIdle = 0) {
         return cache_->replaceWithVersionImpl(key, value, version, lifespan, maxIdle, ctx_);
+    }
+
+    std::future<void> putAll(const std::map<ByteArray, ByteArray>& entries,
+                             uint64_t lifespan = 0, uint64_t maxIdle = 0) {
+        return cache_->putAllImpl(entries, lifespan, maxIdle, ctx_);
+    }
+
+    std::future<std::map<ByteArray, ByteArray>> getAll(const std::set<ByteArray>& keys) {
+        return cache_->getAllImpl(keys, ctx_);
     }
 
 private:

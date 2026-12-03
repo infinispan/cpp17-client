@@ -80,6 +80,27 @@ if (auto entry = cache.getWithMetadata(key).get()) {
 effect, and `false` when the version did not match (the entry was modified) or the
 key did not exist.
 
+=== Bulk operations
+
+`putAll` stores many entries, and `getAll` fetches many keys, in a single request.
+All `putAll` entries share one `lifespan`/`maxIdle` (the same expiration rules as
+`put`). `getAll` returns only the requested keys that exist — keys absent from the
+cache are simply omitted from the result map.
+
+[source,cpp]
+----
+cache.putAll({{k1, v1}, {k2, v2}, {k3, v3}}).get();   // std::map<ByteArray, ByteArray>
+
+std::set<ByteArray> keys{k1, k2, k3};
+std::map<ByteArray, ByteArray> found = cache.getAll(keys).get();
+----
+
+With hash-aware routing the client partitions the keys by their owner and sends
+one sub-request to each owner concurrently, then merges the results — so each node
+handles only the keys it owns. Without topology information (BASIC intelligence)
+the keys are sent together to the connected server. If any sub-request fails the
+whole operation fails, and can be retried with `excluding()`.
+
 .Operation summary
 [cols="1,2",options="header"]
 |===
@@ -88,5 +109,6 @@ key did not exist.
 | `put`, `putIfAbsent`, `replace`, `remove` | `std::optional<EntryWithMetadata>`
 | `getWithMetadata` | `std::optional<EntryWithMetadata>`
 | `containsKey`, `removeWithVersion`, `replaceWithVersion` | `bool`
-| `ping` | `void`
+| `getAll` | `std::map<ByteArray, ByteArray>`
+| `putAll`, `ping` | `void`
 |===

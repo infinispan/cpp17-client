@@ -109,6 +109,7 @@ if(GTest_FOUND)
         tests/unit/PutIfAbsentTest.cpp
         tests/unit/ReplaceTest.cpp
         tests/unit/ContainsKeyTest.cpp
+        tests/unit/BulkOpsTest.cpp
         tests/unit/HashAwareRoutingTest.cpp
         tests/unit/ErrorHandlingTest.cpp
         tests/unit/ServerSelectionTest.cpp
@@ -191,6 +192,11 @@ if(GTest_FOUND)
 
     add_executable(errorhandling_integration_tests
         tests/integration/ErrorHandlingIntegrationTest.cpp
+    )
+
+    # Bulk operations (PUT_ALL / GET_ALL) end-to-end (single server)
+    add_executable(bulkops_integration_tests
+        tests/integration/BulkOpsIntegrationTest.cpp
     )
 
     # Hot Rod URI end-to-end (single server) — fromUri parse->connect->op chain
@@ -279,6 +285,13 @@ if(GTest_FOUND)
     )
 
     target_link_libraries(errorhandling_integration_tests
+        PRIVATE
+            hotrod-client
+            GTest::gtest
+            # Note: NOT gtest_main - we provide our own main()
+    )
+
+    target_link_libraries(bulkops_integration_tests
         PRIVATE
             hotrod-client
             GTest::gtest
@@ -425,6 +438,7 @@ if(GTest_FOUND)
     add_test(NAME ReplaceIntegrationTests COMMAND replace_integration_tests)
     add_test(NAME ContainsKeyIntegrationTests COMMAND containskey_integration_tests)
     add_test(NAME ErrorHandlingIntegrationTests COMMAND errorhandling_integration_tests)
+    add_test(NAME BulkOpsIntegrationTests COMMAND bulkops_integration_tests)
     add_test(NAME FromUriIntegrationTests COMMAND fromuri_integration_tests)
     add_test(NAME TopologyIntegrationTests COMMAND topology_integration_tests)
     add_test(NAME ConcurrentClientsTests COMMAND concurrent_clients_tests)
@@ -476,6 +490,10 @@ if(GTest_FOUND)
         LABELS "integration;docker"
     )
     set_tests_properties(ContainsKeyIntegrationTests PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+        LABELS "integration;docker"
+    )
+    set_tests_properties(BulkOpsIntegrationTests PROPERTIES
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
         LABELS "integration;docker"
     )
@@ -538,7 +556,8 @@ if(GTest_FOUND)
         PingIntegrationTests GetIntegrationTests GetWithMetadataIntegrationTests
         PutIntegrationTests RemoveIntegrationTests RemoveWithVersionIntegrationTests
         ReplaceWithVersionIntegrationTests PutIfAbsentIntegrationTests ReplaceIntegrationTests
-        ContainsKeyIntegrationTests ErrorHandlingIntegrationTests FromUriIntegrationTests
+        ContainsKeyIntegrationTests ErrorHandlingIntegrationTests BulkOpsIntegrationTests
+        FromUriIntegrationTests
         TopologyIntegrationTests
         ConcurrentClientsTests HashAwareRoutingIntegrationTests ConcurrentMultiServerTests
         RetryViewIntegrationTests PingRetryIntegrationTests MultiSeedIntegrationTests

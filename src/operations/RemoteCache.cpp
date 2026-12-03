@@ -975,6 +975,206 @@ namespace hotrod
                         });
    }
 
+   std::vector<std::pair<std::shared_ptr<MultiplexedConnection>, std::vector<ByteArray>>>
+   RemoteCache::groupKeysByConnection(const std::vector<ByteArray> &keys, const RetryContext &ctx,
+                                      std::vector<ServerAddress> *triedOut)
+   {
+      // Group keys by the connection that serves them. Each key is routed through
+      // the single-key selector: in HASH_DISTRIBUTION_AWARE mode that is the key's
+      // primary owner (with the usual exclusion / proxy / seed fallback), so keys
+      // group by owner exactly like Java HotRodBulkOperation.gatherOperations; in
+      // BASIC / no-topology mode every key resolves to the bootstrap connection, so
+      // the groups collapse to one (a single request). Connections are pooled, so
+      // repeated routing to the same owner returns the same shared_ptr — we dedup on
+      // the raw pointer. Routing runs before any send, so a BeforeSend throw here is
+      // safe (nothing has been dispatched yet).
+      std::vector<std::pair<std::shared_ptr<MultiplexedConnection>, std::vector<ByteArray>>> groups;
+      std::map<MultiplexedConnection *, size_t> indexByConn;
+      std::vector<ServerAddress> tried;
+
+      for (const auto &key : keys)
+      {
+         std::vector<ServerAddress> keyTried;
+         std::shared_ptr<MultiplexedConnection> conn = selectServerForKey(key, ctx, &keyTried);
+         tried = unionNodes(tried, keyTried);
+
+         auto it = indexByConn.find(conn.get());
+         if (it == indexByConn.end())
+         {
+            indexByConn.emplace(conn.get(), groups.size());
+            groups.push_back({conn, {key}});
+         }
+         else
+         {
+            groups[it->second].second.push_back(key);
+         }
+      }
+
+      if (triedOut)
+         *triedOut = tried;
+      return groups;
+   }
+
+   std::future<void> RemoteCache::putAll(const std::map<ByteArray, ByteArray> &entries,
+                                         uint64_t lifespan, uint64_t maxIdle)
+   {
+      return putAllImpl(entries, lifespan, maxIdle, RetryContext{});
+   }
+
+   std::future<void> RemoteCache::putAllImpl(const std::map<ByteArray, ByteArray> &entries,
+                                             uint64_t lifespan, uint64_t maxIdle,
+                                             const RetryContext &ctx)
+   {
+      // Empty map → nothing to send (Java issues no sub-ops either).
+      if (entries.empty())
+         return std::async(std::launch::deferred, [] {});
+
+      // Expiration byte shared by every sub-request, identical to put(): lifespan
+      // unit in the HIGH nibble, maxIdle in the LOW nibble; 0x07 = DEFAULT (no
+      // duration vLong follows). Java PutAllOperation uses the same encoder.
+      uint8_t timeUnits = 0;
+      timeUnits |= (lifespan == 0 ? 0x07 : 0x00) << 4;
+      timeUnits |= (maxIdle == 0 ? 0x07 : 0x00);
+
+      // Each PUT_ALL sub-response carries no body (Void); any non-success status is
+      // an error, surfaced via resp.error below.
+      auto bodyParser = [](uint8_t status, Connection * /*conn*/, uint8_t /*protocolVersion*/, int32_t /*flags*/) -> std::any
+      {
+         if (status != 0x00)
+            throw HotRodClientException("PUT_ALL failed with status: " + std::to_string(status),
+                                        FailurePhase::ServerError, status);
+         return {};
+      };
+
+      // Partition keys by owner, then scatter one PUT_ALL per owner. Grouping (and
+      // thus any routing failure) happens before the first send.
+      std::vector<ByteArray> keyVec;
+      keyVec.reserve(entries.size());
+      for (const auto &kv : entries)
+         keyVec.push_back(kv.first);
+
+      std::vector<ServerAddress> tried;
+      auto groups = groupKeysByConnection(keyVec, ctx, &tried);
+
+      std::vector<std::shared_ptr<MultiplexedConnection>> conns;
+      std::vector<std::future<Response>> responses;
+      conns.reserve(groups.size());
+      responses.reserve(groups.size());
+      for (auto &group : groups)
+      {
+         ByteArray body;
+         body.push_back(timeUnits);
+         if (lifespan > 0)
+            Codec::writeVLong(body, lifespan);
+         if (maxIdle > 0)
+            Codec::writeVLong(body, maxIdle);
+         Codec::writeVInt(body, static_cast<VInt>(group.second.size()));
+         for (const auto &key : group.second)
+         {
+            Codec::writeByteArray(body, key);
+            Codec::writeByteArray(body, entries.at(key));
+         }
+         conns.push_back(group.first);
+         responses.push_back(group.first->execute(body, 0x2D, 0x2E, bodyParser, cacheName_));
+      }
+
+      // Gather: wait on every sub-op and fail the whole op if any failed (matching
+      // Java's aggregate). conns is captured to keep the connections alive.
+      return std::async(std::launch::deferred,
+                        [conns = std::move(conns), responses = std::move(responses),
+                         tried = std::move(tried), excluded = ctx.excludeNodes]() mutable
+                        {
+                           std::exception_ptr firstError;
+                           for (auto &rf : responses)
+                           {
+                              Response resp = rf.get();
+                              if (resp.error && !firstError)
+                                 firstError = resp.error;
+                           }
+                           if (firstError)
+                              rethrowWithTriedNodes(firstError, tried, excluded);
+                        });
+   }
+
+   std::future<std::map<ByteArray, ByteArray>> RemoteCache::getAll(const std::set<ByteArray> &keys)
+   {
+      return getAllImpl(keys, RetryContext{});
+   }
+
+   std::future<std::map<ByteArray, ByteArray>> RemoteCache::getAllImpl(const std::set<ByteArray> &keys,
+                                                                       const RetryContext &ctx)
+   {
+      if (keys.empty())
+         return std::async(std::launch::deferred, [] { return std::map<ByteArray, ByteArray>{}; });
+
+      // Each GET_ALL sub-response body is: entry_count (vInt) + (key lp_bytes,
+      // value lp_bytes)*. Keys absent from the cache are simply omitted (not an
+      // error). The whole body is consumed so the shared read loop stays aligned.
+      auto bodyParser = [](uint8_t status, Connection *conn, uint8_t /*protocolVersion*/, int32_t /*flags*/) -> std::any
+      {
+         if (status != 0x00)
+            throw HotRodClientException("GET_ALL failed with status: " + std::to_string(status),
+                                        FailurePhase::ServerError, status);
+         std::map<ByteArray, ByteArray> part;
+         VInt count = conn->receiveVInt();
+         for (VInt i = 0; i < count; ++i)
+         {
+            ByteArray k = conn->receiveByteArray();
+            ByteArray v = conn->receiveByteArray();
+            part.emplace(std::move(k), std::move(v));
+         }
+         return part;
+      };
+
+      // Partition keys by owner, then scatter one GET_ALL per owner and merge the
+      // per-owner result maps (the partitions are disjoint, so no key collisions).
+      std::vector<ByteArray> keyVec(keys.begin(), keys.end());
+      std::vector<ServerAddress> tried;
+      auto groups = groupKeysByConnection(keyVec, ctx, &tried);
+
+      std::vector<std::shared_ptr<MultiplexedConnection>> conns;
+      std::vector<std::future<Response>> responses;
+      conns.reserve(groups.size());
+      responses.reserve(groups.size());
+      for (auto &group : groups)
+      {
+         ByteArray body;
+         Codec::writeVInt(body, static_cast<VInt>(group.second.size()));
+         for (const auto &key : group.second)
+            Codec::writeByteArray(body, key);
+         conns.push_back(group.first);
+         responses.push_back(group.first->execute(body, 0x2F, 0x30, bodyParser, cacheName_));
+      }
+
+      return std::async(std::launch::deferred,
+                        [conns = std::move(conns), responses = std::move(responses),
+                         tried = std::move(tried), excluded = ctx.excludeNodes]() mutable
+                            -> std::map<ByteArray, ByteArray>
+                        {
+                           std::map<ByteArray, ByteArray> result;
+                           std::exception_ptr firstError;
+                           for (auto &rf : responses)
+                           {
+                              Response resp = rf.get();
+                              if (resp.error)
+                              {
+                                 if (!firstError)
+                                    firstError = resp.error;
+                                 continue;
+                              }
+                              if (resp.body.has_value())
+                              {
+                                 auto part = std::any_cast<std::map<ByteArray, ByteArray>>(resp.body);
+                                 for (auto &kv : part)
+                                    result.emplace(kv.first, kv.second);
+                              }
+                           }
+                           if (firstError)
+                              rethrowWithTriedNodes(firstError, tried, excluded);
+                           return result;
+                        });
+   }
+
    RetryView RemoteCache::excluding(std::vector<ServerAddress> excludeNodes)
    {
       return RetryView(*this, RetryContext{std::move(excludeNodes)});
