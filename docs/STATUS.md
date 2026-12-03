@@ -4,7 +4,7 @@
 > If any other doc disagrees with this file, this file wins. Point-in-time
 > snapshots live in [`archive/`](archive/) and are historical only.
 >
-> **Last updated:** 2026-12-02
+> **Last updated:** 2026-12-03
 
 ---
 
@@ -251,6 +251,7 @@ full list (Steps 10–12, benchmarks, TLS, code TODOs).
 | Codecs | `src/codec/`, `src/hash/`, `src/auth/`, `src/topology/` |
 | Unit tests | `tests/unit/` |
 | Integration tests | `tests/integration/` (see `README_TOPOLOGY.md` there) |
+| Code coverage (opt-in) | configure `-DENABLE_COVERAGE=ON`; targets `coverage` (full) / `coverage-diff` (patch vs base branch) / `coverage-reset`. Needs `gcovr` (+ `diff-cover` for the diff target) |
 | Why decisions were made | [`DECISIONS.md`](DECISIONS.md) |
 | Historical milestone log (frozen at Step 9) | [`archive/PROGRESS.md`](archive/PROGRESS.md) |
 | Superseded snapshots | [`archive/`](archive/) |

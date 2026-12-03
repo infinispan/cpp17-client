@@ -227,6 +227,25 @@ Integration tests use Docker Compose to manage multi-node Infinispan clusters an
 verify failover, rebalancing, and hash-aware routing. See
 [docs/STATUS.md](docs/STATUS.md) for the current coverage breakdown.
 
+### Code coverage (opt-in)
+
+Configure with `-DENABLE_COVERAGE=ON` (GCC/Clang; forces a Debug build) and run the
+tests, then aggregate. Requires [`gcovr`](https://gcovr.com); the patch target also
+needs [`diff-cover`](https://pypi.org/project/diff-cover/).
+
+```bash
+cmake -S . -B build-cov -DENABLE_COVERAGE=ON
+cmake --build build-cov
+ctest --test-dir build-cov                         # run the suites you want measured
+cmake --build build-cov --target coverage          # full report -> build-cov/coverage/index.html
+cmake --build build-cov --target coverage-diff     # patch coverage vs origin/main
+```
+
+`coverage-diff` reports coverage of only the lines changed versus a base ref
+(`-DCOVERAGE_DIFF_BASE=<ref>`, default `origin/main`); set
+`-DCOVERAGE_DIFF_THRESHOLD=<pct>` to fail below a patch percentage. `coverage-reset`
+clears stale counters between runs.
+
 ## Documentation
 
 The user guide lives in [`documentation/`](documentation/) (AsciiDoc). Render it

@@ -27,6 +27,26 @@ else()
                         $<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=2>)
 endif()
 
+# --- Code coverage instrumentation (opt-in) ---------------------------------
+# Configure with -DENABLE_COVERAGE=ON to build gcov-instrumented binaries; pair it
+# with the `coverage` / `coverage-diff` targets defined at the end of this file.
+# Off by default, so normal and CI builds are completely unaffected.
+option(ENABLE_COVERAGE "Build with code-coverage instrumentation (--coverage)" OFF)
+if(ENABLE_COVERAGE)
+    if(MSVC)
+        message(FATAL_ERROR "ENABLE_COVERAGE is only supported with GCC/Clang (gcov), not MSVC")
+    endif()
+    # Coverage needs an unoptimized build for accurate line<->statement mapping.
+    # Force Debug so the warnings block's _FORTIFY_SOURCE define is skipped (it is
+    # gated on non-Debug, and errors under -O0 "requires optimization"; we cannot
+    # simply append -U_FORTIFY_SOURCE because CMake de-duplicates it) and we inherit
+    # -O0 -g from the Debug config.
+    set(CMAKE_BUILD_TYPE "Debug" CACHE STRING "Build type" FORCE)
+    message(STATUS "Code coverage instrumentation ENABLED - forcing Debug build type (--coverage)")
+    add_compile_options(--coverage)
+    add_link_options(--coverage)
+endif()
+
 # Find dependencies
 find_package(OpenSSL REQUIRED)
 
@@ -551,6 +571,82 @@ if(ASCIIDOCTOR_EXECUTABLE)
     message(STATUS "asciidoctor found - 'docs' target enabled")
 else()
     message(STATUS "asciidoctor not found - 'docs' target disabled (gem install asciidoctor)")
+endif()
+
+# Code coverage reports (opt-in; requires -DENABLE_COVERAGE=ON at configure time).
+#
+#   cmake -S . -B build-cov -DENABLE_COVERAGE=ON
+#   cmake --build build-cov                           # instrumented binaries
+#   ctest --test-dir build-cov                        # run tests -> .gcda data
+#   cmake --build build-cov --target coverage         # full report (summary+HTML+XML)
+#   cmake --build build-cov --target coverage-diff    # patch coverage vs a base branch
+#
+# `coverage`       overall report for src/ + include/hotrod via gcovr: a terminal
+#                  summary, HTML at build-cov/coverage/index.html, and a Cobertura
+#                  coverage.xml (the input diff-cover consumes).
+# `coverage-diff`  coverage of ONLY the lines changed vs COVERAGE_DIFF_BASE
+#                  (default origin/main) via diff-cover; HTML at coverage/patch.html.
+#                  Set -DCOVERAGE_DIFF_THRESHOLD=<pct> to fail below a patch %.
+# `coverage-reset` delete stale .gcda counters before a fresh run.
+#
+# Run the tests yourself first (ctest, or a subset) so a report reflects exactly the
+# suites you ran — integration suites need Docker. These targets only aggregate the
+# data; they do not build or run tests.
+if(ENABLE_COVERAGE)
+    find_program(GCOVR_EXECUTABLE gcovr)
+    find_program(DIFF_COVER_EXECUTABLE diff-cover)
+
+    set(COVERAGE_DIFF_BASE "origin/main" CACHE STRING
+        "Base git ref that coverage-diff compares the working branch against")
+    set(COVERAGE_DIFF_THRESHOLD "0" CACHE STRING
+        "Fail coverage-diff when patch line coverage is below this percent (0 = report only)")
+
+    # Shared gcovr invocation: project sources only (relative to the source root),
+    # excluding the tests. Positional arg is the search root for the .gcda data.
+    set(_gcovr_common
+        --root ${CMAKE_SOURCE_DIR}
+        ${CMAKE_BINARY_DIR}
+        --filter src/
+        --filter include/hotrod/
+        --exclude tests/)
+
+    if(GCOVR_EXECUTABLE)
+        add_custom_target(coverage
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/coverage
+            COMMAND ${GCOVR_EXECUTABLE} ${_gcovr_common}
+                    --print-summary
+                    --html-details ${CMAKE_BINARY_DIR}/coverage/index.html
+                    --xml ${CMAKE_BINARY_DIR}/coverage.xml
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            COMMENT "Coverage: terminal summary + coverage/index.html + coverage.xml"
+            VERBATIM USES_TERMINAL)
+        message(STATUS "gcovr found - 'coverage' target enabled")
+    else()
+        message(STATUS "gcovr not found - 'coverage'/'coverage-diff' disabled (pip install gcovr)")
+    endif()
+
+    if(GCOVR_EXECUTABLE AND DIFF_COVER_EXECUTABLE)
+        # Refresh the XML, then report coverage of only the changed lines. Runs from
+        # the source root so diff-cover can shell out to `git diff`; gcovr's absolute
+        # --root keeps the XML paths repo-relative, which is what diff-cover matches.
+        add_custom_target(coverage-diff
+            COMMAND ${GCOVR_EXECUTABLE} ${_gcovr_common} --xml ${CMAKE_BINARY_DIR}/coverage.xml
+            COMMAND ${DIFF_COVER_EXECUTABLE} ${CMAKE_BINARY_DIR}/coverage.xml
+                    --compare-branch=${COVERAGE_DIFF_BASE}
+                    --format html:${CMAKE_BINARY_DIR}/coverage/patch.html
+                    --fail-under=${COVERAGE_DIFF_THRESHOLD}
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            COMMENT "Patch coverage vs ${COVERAGE_DIFF_BASE} (diff-cover) -> coverage/patch.html"
+            VERBATIM USES_TERMINAL)
+        message(STATUS "diff-cover found - 'coverage-diff' target enabled")
+    elseif(GCOVR_EXECUTABLE)
+        message(STATUS "diff-cover not found - 'coverage-diff' disabled (pip install diff-cover)")
+    endif()
+
+    add_custom_target(coverage-reset
+        COMMAND find ${CMAKE_BINARY_DIR} -name "*.gcda" -delete
+        COMMENT "Deleting stale .gcda counters for a clean coverage run"
+        VERBATIM)
 endif()
 
 # Installation
