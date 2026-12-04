@@ -642,6 +642,9 @@ if(ENABLE_COVERAGE)
         # the source root so diff-cover can shell out to `git diff`; gcovr's absolute
         # --root keeps the XML paths repo-relative, which is what diff-cover matches.
         add_custom_target(coverage-diff
+            # Create the report dir so diff-cover's --format html:... can write it
+            # even when coverage-diff is run standalone (without the coverage target).
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/coverage
             COMMAND ${GCOVR_EXECUTABLE} ${_gcovr_common} --xml ${CMAKE_BINARY_DIR}/coverage.xml
             COMMAND ${DIFF_COVER_EXECUTABLE} ${CMAKE_BINARY_DIR}/coverage.xml
                     --compare-branch=${COVERAGE_DIFF_BASE}

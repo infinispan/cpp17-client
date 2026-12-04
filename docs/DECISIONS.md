@@ -1525,3 +1525,14 @@ so it cannot be ignored — serial execution is the fix. Did not reproduce with 
 small unit+one-integration data set (few `.gcda`); only a many-`.gcda` run triggers
 the race, which is why the first smoke tests passed. Trade-off: slower aggregation,
 but reliable. Stacks with the earlier negative-hits parse-error tolerance.
+
+## 2026-12-04 — Coverage: coverage-diff creates its own report directory
+
+**What:** the `coverage-diff` target now runs `cmake -E make_directory .../coverage`
+before diff-cover.
+
+**Why:** diff-cover's `--format html:.../coverage/patch.html` does not create the
+parent directory, so running `coverage-diff` standalone (without first running
+`coverage`, which does the mkdir) crashed with `FileNotFoundError: .../coverage/
+patch.html`. Each coverage target must be independently runnable; the earlier smoke
+tests masked this by always running `coverage` first.
