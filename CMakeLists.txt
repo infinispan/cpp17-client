@@ -608,7 +608,12 @@ if(ENABLE_COVERAGE)
         ${CMAKE_BINARY_DIR}
         --filter src/
         --filter include/hotrod/
-        --exclude tests/)
+        --exclude tests/
+        # Work around GCC bug 68080: gcov can emit a negative hit count on a branch
+        # line, which gcovr treats as fatal by default. Downgrade it to a per-file
+        # warning so the report still generates (the affected counts are unreliable
+        # but rare). https://gcc.gnu.org/bugzilla/show_bug.cgi?id=68080
+        --gcov-ignore-parse-errors negative_hits.warn_once_per_file)
 
     if(GCOVR_EXECUTABLE)
         add_custom_target(coverage
