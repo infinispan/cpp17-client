@@ -1496,3 +1496,17 @@ which is more useful for review than a drifting whole-repo percentage.
 
 **Alternatives:** a CI coverage gate (Codecov/Coveralls) — not done; this is
 local-only for now, and can be layered on later using the same Cobertura XML.
+
+## 2026-12-04 — Coverage: work around gcov negative-hit parse error (GCC bug 68080)
+
+**What:** the `coverage`/`coverage-diff` gcovr invocation now passes
+`--gcov-ignore-parse-errors negative_hits.warn_once_per_file`.
+
+**Why:** with GCC + a non-trivial data set, gcov can emit a *negative* branch hit
+count (e.g. `src/codec/HeaderCodec.cpp:48`), which gcovr treats as a fatal parse
+error and aborts the whole report. This is the long-standing GCC bug
+https://gcc.gnu.org/bugzilla/show_bug.cgi?id=68080. The flag (gcovr's own
+recommended remedy) downgrades it to a once-per-file warning so the report still
+generates; only the affected, rare branch counts are unreliable. Did not surface in
+the initial unit-only smoke test — it needs the richer .gcda a full/integration run
+produces.
