@@ -251,7 +251,7 @@ full list (Steps 10–12, benchmarks, TLS, code TODOs).
 | Codecs | `src/codec/`, `src/hash/`, `src/auth/`, `src/topology/` |
 | Unit tests | `tests/unit/` |
 | Integration tests | `tests/integration/` (see `README_TOPOLOGY.md` there) |
-| Code coverage (opt-in) | configure `-DENABLE_COVERAGE=ON`; targets `coverage` (full) / `coverage-diff` (patch vs base branch) / `coverage-reset`. Needs `gcovr` (+ `diff-cover` for the diff target). gcovr runs serial (`-j 1`) and tolerant of GCC gcov glitches — see [`DECISIONS.md`](DECISIONS.md) |
+| Code coverage (opt-in) | configure `-DENABLE_COVERAGE=ON`; targets `coverage` (full) / `coverage-diff` (patch vs base branch) / `coverage-reset`. Needs `gcovr` (+ `diff-cover` for the diff target). each target runs standalone; gcovr runs serial (`-j 1`) and tolerant of GCC gcov glitches — see [`DECISIONS.md`](DECISIONS.md) |
 | Why decisions were made | [`DECISIONS.md`](DECISIONS.md) |
 | Historical milestone log (frozen at Step 9) | [`archive/PROGRESS.md`](archive/PROGRESS.md) |
 | Superseded snapshots | [`archive/`](archive/) |
