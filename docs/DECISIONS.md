@@ -1510,3 +1510,18 @@ recommended remedy) downgrades it to a once-per-file warning so the report still
 generates; only the affected, rare branch counts are unreliable. Did not surface in
 the initial unit-only smoke test — it needs the richer .gcda a full/integration run
 produces.
+
+## 2026-12-04 — Coverage: run gcovr serially to avoid gcov intermediate-file race
+
+**What:** the shared gcovr invocation now passes `-j 1` (serial gcov).
+
+**Why:** on a large data set (a full `ctest` run leaves many `.gcda` in one tree),
+gcovr's parallel gcov workers race on the intermediate `*.gcov.json.gz` files gcov
+writes into the shared working directory. A file one worker expects is clobbered by
+another, surfacing as `SanityCheckError: Output file ...doesn't exist but no error
+from GCOV detected` (note the mangled `/home/<file>##<hash>...` path). That error is
+an `AssertionError`, and gcovr's `--gcov-ignore-errors` only catches `RuntimeError`,
+so it cannot be ignored — serial execution is the fix. Did not reproduce with a
+small unit+one-integration data set (few `.gcda`); only a many-`.gcda` run triggers
+the race, which is why the first smoke tests passed. Trade-off: slower aggregation,
+but reliable. Stacks with the earlier negative-hits parse-error tolerance.

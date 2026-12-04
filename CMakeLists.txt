@@ -609,6 +609,13 @@ if(ENABLE_COVERAGE)
         --filter src/
         --filter include/hotrod/
         --exclude tests/
+        # Run gcov serially. With many .gcda in one directory (e.g. a full ctest
+        # run), parallel gcov workers race on the intermediate *.gcov.json.gz files
+        # they write into the shared working dir, which surfaces as gcovr's
+        # "Output file ... doesn't exist but no error from GCOV detected"
+        # (a SanityCheckError that --gcov-ignore-errors cannot catch). Serial is
+        # slower but reliable.
+        -j 1
         # Work around GCC bug 68080: gcov can emit a negative hit count on a branch
         # line, which gcovr treats as fatal by default. Downgrade it to a per-file
         # warning so the report still generates (the affected counts are unreliable
