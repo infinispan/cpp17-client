@@ -11,6 +11,8 @@ operation as a `std::future`.
 - **Metadata and version-based (CAS) operations** — `getWithMetadata`,
   `putIfAbsent`, `replace`, `containsKey`, `removeWithVersion`,
   `replaceWithVersion`.
+- **Bulk operations** — `putAll` / `getAll` store and fetch many entries in one
+  request.
 - **Async API** — every operation returns a `std::future`; operations on a server
   share one multiplexed connection.
 - **Hash-aware routing and failover** — consistent hashing (MurmurHash3 x64_32),
@@ -147,6 +149,10 @@ if (auto entry = cache.getWithMetadata(key).get()) {
     int64_t version = entry->metadata.version;
     bool replaced = cache.replaceWithVersion(key, newValue, version).get();
 }
+
+// Bulk: store/fetch many entries in one request
+cache.putAll({{k1, v1}, {k2, v2}}).get();                  // std::map<ByteArray,ByteArray>
+auto found = cache.getAll({k1, k2}).get();                 // map of the keys that exist
 ```
 
 Pass `previousValue = true` to `put`/`putIfAbsent`/`replace`/`remove` to receive

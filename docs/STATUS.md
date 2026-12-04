@@ -33,14 +33,16 @@ _(Full per-session workflow: [`WORKFLOW.md`](WORKFLOW.md).)_
 
 _The 1–3 concrete things to do next. Keep this short and current._
 
-1. **Step 12 — Bulk operations.** `GET_ALL` (0x2F), `PUT_ALL` (0x2D),
-   `BULK_GET` (0x1F, iterator-style). See 📋 Backlog below.
-2. **Benchmark the multiplexing path** — the async rewrite targets 5–10×
+1. **Benchmark the multiplexing path** — the async rewrite targets 5–10×
    concurrent throughput; never measured.
-3. **Small cleanup:** read header "other params" when `paramCount > 0`
+2. **Small cleanup:** read header "other params" when `paramCount > 0`
    (two `TODO`s in `src/operations/RemoteCache.cpp`).
+3. **Optional: BULK_GET (0x19)** — deferred (legacy, absent from modern Java,
+   under-specified in the schema; see 📋 Backlog + [`DECISIONS.md`](DECISIONS.md)).
+   Only pick this up if a real iterator-style use case appears.
 
 _Recently shipped (detail in "Working and shipped" + [`DECISIONS.md`](DECISIONS.md)):
+Step 12 bulk ops — `putAll` (0x2D) + `getAll` (0x2F); BULK_GET deferred (2026-12-03);
 Docs aligned with the Go/Java clients (#26) — Go single-book layout, local render
 + GitHub Pages, all topic chapters fleshed out, README restructured (2026-12-02);
 Docker integration coverage for mutual TLS + SASL PLAIN + SASL EXTERNAL
@@ -61,10 +63,17 @@ pull from here next. Step numbers follow
 (STATUS.md) is authoritative for what's done._
 
 **Remaining roadmap steps:**
-- [ ] **Step 12 — Bulk operations.** `GET_ALL` (0x2F), `PUT_ALL` (0x2D),
-  `BULK_GET` (0x1F, iterator-style).
+- [x] **Step 12 — Bulk operations.** `PUT_ALL` (0x2D) and `GET_ALL` (0x2F)
+  shipped (see "Working and shipped"). `BULK_GET` deferred — see below.
 
 **Other known work (not roadmap steps):**
+- [ ] **BULK_GET (deferred).** Iterator-style bulk fetch. NOTE: this is opcode
+  **0x19→0x1A**, not 0x1F (0x1F is QUERY — the old backlog note was wrong). It is
+  absent from the modern Java client and under-specified in `hotrod40.ksy`
+  (`bulk_get_response.chunk` has no key), so it needs the live wire format verified
+  against a running server before implementing. `GET_ALL` covers fetching many
+  known keys; revisit BULK_GET only for a genuine iterate-everything use case. See
+  [`DECISIONS.md`](DECISIONS.md) (2026-12-03).
 - [ ] **OAUTHBEARER integration coverage** — the last non-SCRAM SASL mechanism
   without an end-to-end Docker test. Needs real token infra (a token-realm backed
   by Keycloak, or a static-JWT public key + a pre-minted token). PLAIN, EXTERNAL,
@@ -172,6 +181,16 @@ Rod URI `fromUri` (#9), multi-server seed list + failover (#12)._
 - **replace** (0x07/0x08) — store only if key present; returns
   `future<optional<EntryWithMetadata>>` (replaced entry when `previousValue` set)
 - **containsKey** (0x0F/0x10) — key-existence test; returns `future<bool>`
+- **Bulk ops (Step 12):** **putAll** (0x2D/0x2E) stores a
+  `map<ByteArray,ByteArray>` (`future<void>`; shared lifespan/maxIdle, same
+  expiration encoding as `put`); **getAll** (0x2F/0x30) fetches a `set<ByteArray>` →
+  `future<map<ByteArray,ByteArray>>` (absent keys omitted). Keys are **partitioned
+  by owner** (`groupKeysByConnection`, which routes each key through
+  `selectServerForKey`): in HASH mode one sub-op per primary owner, scattered
+  concurrently and merged (client-side scatter/gather, matching Java
+  `HotRodBulkOperation`); in BASIC/no-topology mode the groups collapse to a single
+  request. Any sub-op failure fails the whole op (retryable via `excluding(e)`).
+  Exposed on `RetryView` too. BULK_GET deferred
 - **Typed error surfacing (Step 11a):** server ERROR responses (opcode 0x50)
   are parsed (status + length-prefixed message) and thrown as
   `HotRodClientException` — a pure-data exception carrying `FailurePhase`,
@@ -197,30 +216,36 @@ Rod URI `fromUri` (#9), multi-server seed list + failover (#12)._
   that stalls a subprocess fails fast instead of hanging the whole CI job. See
   [`DECISIONS.md`](DECISIONS.md).
 
-**Test status:** **284 unit** (verified 2026-11-12) + **107 integration** (23
-suites, verified 2026-11-13), all passing. This is the one authoritative count —
+**Test status:** **294 unit** (verified 2026-12-03) + **117 integration** (24
+suites, verified 2026-12-03), all passing. This is the one authoritative count —
 other docs describe *what* is covered rather than repeating totals. Counts read
 from the built test binaries via `--gtest_list_tests`, so they match what actually
-runs. (The +6 integration tests on 2026-11-13 are the mutual-TLS round-trip/URI/
-no-cert-rejected cases — `MutualTlsIntegrationTests` — the SASL EXTERNAL
-cert-identity round-trip + URI cases — `ExternalAuthIntegrationTests` — and a PLAIN
-case added to `AuthIntegrationTests`.)
+runs. (The +10 unit / +10 integration on 2026-12-03 are the Step 12 bulk ops —
+`BulkOpsTest` wire-layout vectors for putAll/getAll; `BulkOpsIntegrationTests` (7)
+single-server round-trip / missing-key / overwrite / after-disconnect / empty-set /
+non-default-expiration / empty-putAll; and three `HashAwareRoutingIntegrationTests`
+cases that prove client-side scatter/gather splits a multi-owner batch and that
+`excluding()` re-routes bulk partitions around an excluded owner.)
 - Unit (`./build/unit_tests`, <1s) — wire primitives/headers, consistent hashing,
-  server-selection/retry helpers, the SASL handshake (SCRAM family +
+  server-selection/retry helpers, bulk-op wire layout (putAll/getAll, `BulkOpsTest`),
+  the SASL handshake (SCRAM family +
   PLAIN/EXTERNAL/OAUTHBEARER, against fake servers), the TLS handshake (server-auth
   + mutual TLS, in-process OpenSSL server), and the Hot Rod URI parser.
 - Integration (`ctest`, spins up Docker Infinispan single-server + multi-node
-  clusters; also green on Linux CI) — CRUD + metadata/CAS, topology & hash-aware
-  routing, keyed/keyless retry (`RetryView`/ping), SASL against a secured server
+  clusters; also green on Linux CI) — CRUD + metadata/CAS, bulk ops
+  (putAll/getAll round-trip `BulkOpsIntegrationTests`, plus owner-partitioning
+  across a 3-node cluster in `HashAwareRoutingIntegrationTests`), topology &
+  hash-aware routing, keyed/keyless retry (`RetryView`/ping), SASL against a secured server
   (SCRAM family + PLAIN via `AuthIntegrationTests`; EXTERNAL over mutual TLS via
   `ExternalAuthIntegrationTests`), server-authenticated TLS (`TlsIntegrationTests`)
   and mutual TLS (`MutualTlsIntegrationTests`), Hot Rod URI `fromUri`, and
   multi-server seed failover.
-- Full run: `ctest --test-dir build --output-on-failure` covers **24 suites**
-  (1 unit + 23 integration). Last full end-to-end run 2026-10-19 (100% pass at the
-  then-current 21 suites); unit suite re-verified 2026-11-12 (284 pass), and the
-  `Auth`/`Tls`/`MutualTls`/`ExternalAuth` integration suites verified 2026-11-13
-  (7 + 5 + 3 + 2 pass) after the integration-coverage changes.
+- Full run: `ctest --test-dir build --output-on-failure` covers **25 suites**
+  (1 unit + 24 integration). Last full end-to-end run 2026-10-19 (100% pass at the
+  then-current 21 suites); unit suite re-verified 2026-12-03 (294 pass), the
+  `BulkOps` integration suite verified 2026-12-03 (7 pass, single server), and the
+  three new `HashAwareRouting` bulk cases (partition-across-owners, omit-missing,
+  excluding-re-routes) verified against a real 3-node cluster after Step 12.
 - **Concurrency validated (2026-09-25):** the concurrent suites pass 8/8
   (incl. `ConcurrentWithFailover`), and a ThreadSanitizer run (`build-tsan/`)
   reports **no races in production code** — slice-4's `stateMutex_`/`shared_ptr`
@@ -232,7 +257,7 @@ case added to `AuthIntegrationTests`.)
   allocated". CI runners have these ports free.
 
 **Not started / open:** see [📋 Backlog](#-backlog-the-whole-list) above for the
-full list (Steps 10–12, benchmarks, TLS, code TODOs).
+full list (BULK_GET deferred, OAUTHBEARER integration, benchmarks, code TODOs).
 
 ---
 

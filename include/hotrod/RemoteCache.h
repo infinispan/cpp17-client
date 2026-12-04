@@ -12,6 +12,9 @@
 #include <memory>
 #include <cstdint>
 #include <map>
+#include <set>
+#include <vector>
+#include <utility>
 #include <future>
 #include <optional>
 #include <mutex>
@@ -292,6 +295,50 @@ public:
                                          int64_t version, uint64_t lifespan = 0, uint64_t maxIdle = 0);
 
     /**
+     * PUT_ALL operation - store multiple key-value pairs in one request (Step 12).
+     *
+     * Opcode: 0x2D (PUT_ALL_REQUEST) → 0x2E (PUT_ALL_RESPONSE)
+     *
+     * All entries share the same lifespan/maxIdle, exactly like a single put().
+     * The whole map is sent as one request to a single server, which distributes
+     * the entries to their owners; it is therefore not per-key hash-routed (it is
+     * dispatched like a keyless op). The response carries only a success status.
+     *
+     * @param entries  Key→value pairs to store
+     * @param lifespan Entry lifespan in seconds (0 = immortal), applied to all
+     * @param maxIdle  Max idle time in seconds (0 = no max idle), applied to all
+     * @return Future<void> that completes when all entries are stored
+     * @throws std::runtime_error on communication errors or a non-success status
+     *         (via future.get())
+     *
+     * Reference:
+     * - Java: org.infinispan.client.hotrod.impl.operations.PutAllOperation
+     */
+    std::future<void> putAll(const std::map<ByteArray, ByteArray>& entries,
+                             uint64_t lifespan = 0, uint64_t maxIdle = 0);
+
+    /**
+     * GET_ALL operation - retrieve multiple keys in one request (Step 12).
+     *
+     * Opcode: 0x2F (GET_ALL_REQUEST) → 0x30 (GET_ALL_RESPONSE)
+     *
+     * The key set is sent as one request to a single server, which gathers the
+     * values from their owners; it is therefore not per-key hash-routed (it is
+     * dispatched like a keyless op). Keys that are absent from the cache are simply
+     * missing from the returned map (no error).
+     *
+     * @param keys The keys to fetch
+     * @return Future with a map of the keys that were found → their values; keys
+     *         not present in the cache are omitted
+     * @throws std::runtime_error on communication errors or a non-success status
+     *         (via future.get())
+     *
+     * Reference:
+     * - Java: org.infinispan.client.hotrod.impl.operations.GetAllOperation
+     */
+    std::future<std::map<ByteArray, ByteArray>> getAll(const std::set<ByteArray>& keys);
+
+    /**
      * Close connection to server.
      */
     void disconnect();
@@ -547,6 +594,13 @@ private:
     std::future<bool> replaceWithVersionImpl(const ByteArray& key, const ByteArray& value,
                                              int64_t version, uint64_t lifespan, uint64_t maxIdle,
                                              const RetryContext& ctx);
+    // Multi-key ops: keys are partitioned by owner and one sub-request is sent to
+    // each owner concurrently, then the results merged — mirroring the Java client's
+    // HotRodBulkOperation gatherOperations/reduce. See groupKeysByConnection.
+    std::future<void> putAllImpl(const std::map<ByteArray, ByteArray>& entries,
+                                 uint64_t lifespan, uint64_t maxIdle, const RetryContext& ctx);
+    std::future<std::map<ByteArray, ByteArray>> getAllImpl(const std::set<ByteArray>& keys,
+                                                           const RetryContext& ctx);
 
     std::string host_;
     uint16_t port_;
@@ -646,6 +700,27 @@ private:
      */
     std::shared_ptr<MultiplexedConnection> selectAnyServer(const RetryContext& ctx = {},
                                               std::vector<ServerAddress>* triedOut = nullptr);
+
+    /**
+     * Partition keys by the connection that serves them, for the multi-key bulk
+     * ops (putAll/getAll). Routes each key through selectServerForKey — so in
+     * HASH_DISTRIBUTION_AWARE mode keys group by primary owner (honoring ctx
+     * exclusions, proxy and seed fallback), and in BASIC / no-topology mode every
+     * key resolves to the bootstrap connection, collapsing to a single group. This
+     * mirrors the Java client's HotRodBulkOperation.gatherOperations (one sub-op
+     * per owner), reached here by reusing the single-key routing per key.
+     *
+     * Each returned group pairs a (live, never-null) connection with the subset of
+     * @p keys it should carry; groups are in first-seen order. Every node attempted
+     * is accumulated into *triedOut (for exception enrichment / retry).
+     *
+     * Does NOT hold stateMutex_ across the whole call — selectServerForKey locks
+     * per key internally. Throws HotRodClientException (BeforeSend) if any key has
+     * no reachable server (nothing has been sent yet at that point).
+     */
+    std::vector<std::pair<std::shared_ptr<MultiplexedConnection>, std::vector<ByteArray>>>
+    groupKeysByConnection(const std::vector<ByteArray>& keys, const RetryContext& ctx,
+                          std::vector<ServerAddress>* triedOut);
 
     /**
      * Get or create connection for a specific server.

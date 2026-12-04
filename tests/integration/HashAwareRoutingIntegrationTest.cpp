@@ -517,6 +517,128 @@ TEST_F(HashAwareRoutingIntegrationTest, TopologyRebalanceUpdatesRouting)
        << "Keys should be distributed across multiple servers after rebalance";
 }
 
+// Bulk ops must partition keys by owner (client-side scatter/gather, like the
+// Java HotRodBulkOperation) and still return every entry. With a 3-node cluster
+// and HASH routing, a 60-key batch spans all owners; groupKeysByConnection splits
+// it into one PUT_ALL/GET_ALL per owner, and the merged result must be complete.
+TEST_F(HashAwareRoutingIntegrationTest, BulkOpsPartitionAcrossOwners)
+{
+   fprintf(stderr, "\n=== Test: BulkOpsPartitionAcrossOwners ===\n");
+
+   auto cache = createDefaultClient();
+   ASSERT_NE(nullptr, cache);
+   clearAllServers();
+
+   // Warm up topology so the bulk partition step is hash-aware.
+   cache->put(ByteArray{'w', 'a', 'r', 'm'}, ByteArray{'u', 'p'}).get();
+   ASSERT_TRUE(cache->getConsistentHash().hasHashTopology());
+
+   const int NUM = 60;
+   std::map<ByteArray, ByteArray> entries;
+   std::set<ByteArray> keys;
+   std::set<std::string> ownersSeen;
+   for (int i = 0; i < NUM; i++)
+   {
+      std::string ks = "bulk-" + std::to_string(i);
+      std::string vs = "val-" + std::to_string(i);
+      ByteArray k(ks.begin(), ks.end());
+      ByteArray v(vs.begin(), vs.end());
+      entries.emplace(k, v);
+      keys.insert(k);
+      const ServerInfo *owner = cache->getConsistentHash().getPrimaryOwner(k, cache->getTopology());
+      if (owner)
+         ownersSeen.insert(owner->host);
+   }
+   // Sanity: the batch really spans multiple owners, so partitioning is exercised
+   // (otherwise this would silently degrade to the single-group path).
+   ASSERT_GE(ownersSeen.size(), 2u)
+       << "Test batch should span multiple owners to exercise partitioning";
+   fprintf(stderr, "[TEST] %d keys span %zu owners\n", NUM, ownersSeen.size());
+
+   // putAll partitions by owner and scatters; every entry must be stored.
+   cache->putAll(entries).get();
+
+   // Single-key reads confirm each entry landed (regardless of owner).
+   for (const auto &kv : entries)
+      ASSERT_EQ(kv.second, *cache->get(kv.first).get());
+
+   // getAll partitions by owner, scatters, and merges — must return all NUM keys.
+   std::map<ByteArray, ByteArray> got = cache->getAll(keys).get();
+   ASSERT_EQ(static_cast<size_t>(NUM), got.size());
+   for (const auto &kv : entries)
+      EXPECT_EQ(kv.second, got[kv.first]);
+}
+
+// getAll across owners omits keys that do not exist while keeping those that do.
+TEST_F(HashAwareRoutingIntegrationTest, BulkGetAllOmitsMissingAcrossOwners)
+{
+   fprintf(stderr, "\n=== Test: BulkGetAllOmitsMissingAcrossOwners ===\n");
+
+   auto cache = createDefaultClient();
+   ASSERT_NE(nullptr, cache);
+   clearAllServers();
+
+   cache->put(ByteArray{'w', 'a', 'r', 'm'}, ByteArray{'u', 'p'}).get();
+   ASSERT_TRUE(cache->getConsistentHash().hasHashTopology());
+
+   std::map<ByteArray, ByteArray> entries;  // only the even-numbered keys are stored
+   std::set<ByteArray> keys;                // requested set = present + missing
+   for (int i = 0; i < 40; i++)
+   {
+      std::string ks = "mix-" + std::to_string(i);
+      ByteArray k(ks.begin(), ks.end());
+      keys.insert(k);
+      if (i % 2 == 0)
+         entries.emplace(k, ByteArray{'v'});
+   }
+   cache->putAll(entries).get();
+
+   std::map<ByteArray, ByteArray> got = cache->getAll(keys).get();
+   EXPECT_EQ(entries.size(), got.size());
+   for (const auto &kv : entries)
+      EXPECT_NE(got.end(), got.find(kv.first));
+}
+
+// Bulk ops honor excluding(): keys whose owner is excluded are routed around it
+// (backup owner / proxy), so the whole batch still round-trips. Exercises
+// groupKeysByConnection with a non-empty exclusion set and the RetryView
+// putAll/getAll forwarders — the user-decided retry path for bulk ops.
+TEST_F(HashAwareRoutingIntegrationTest, BulkOpsExcludingRoutesAroundOwner)
+{
+   fprintf(stderr, "\n=== Test: BulkOpsExcludingRoutesAroundOwner ===\n");
+
+   auto cache = createDefaultClient();
+   ASSERT_NE(nullptr, cache);
+   clearAllServers();
+
+   cache->put(ByteArray{'w', 'a', 'r', 'm'}, ByteArray{'u', 'p'}).get();
+   ASSERT_TRUE(cache->getConsistentHash().hasHashTopology());
+
+   std::map<ByteArray, ByteArray> entries;
+   std::set<ByteArray> keys;
+   for (int i = 0; i < 40; i++)
+   {
+      std::string ks = "excl-" + std::to_string(i);
+      ByteArray k(ks.begin(), ks.end());
+      entries.emplace(k, ByteArray(ks.begin(), ks.end()));
+      keys.insert(k);
+   }
+
+   // Exclude one owner (the primary owner of the first key). Keys it would have
+   // served must re-route to a backup/proxy; the batch still completes in full.
+   const ServerInfo *owner = cache->getConsistentHash().getPrimaryOwner(*keys.begin(), cache->getTopology());
+   ASSERT_NE(nullptr, owner);
+   std::vector<ServerAddress> excluded{{owner->host, owner->port}};
+   fprintf(stderr, "[TEST] excluding owner %s:%u\n", owner->host.c_str(), owner->port);
+
+   cache->excluding(excluded).putAll(entries).get();
+   std::map<ByteArray, ByteArray> got = cache->excluding(excluded).getAll(keys).get();
+
+   ASSERT_EQ(entries.size(), got.size());
+   for (const auto &kv : entries)
+      EXPECT_EQ(kv.second, got[kv.first]);
+}
+
 // Main function - registers the multi-server global environment
 int main(int argc, char **argv)
 {
